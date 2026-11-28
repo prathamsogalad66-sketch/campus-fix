@@ -3175,6 +3175,190 @@ function IssueDetailsPanel({
 }
 
 /* =========================================================================
+   REAL EMAIL VERIFICATION HELPERS (PREVENTS FAKE / DUMMY ACCOUNTS)
+   ========================================================================= */
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+    'mailinator.com', 'tempmail.com', '10minutemail.com', 'guerrillamail.com', 'guerrillamailblock.com',
+    'sharklasers.com', 'grr.la', 'guerrillamail.info', 'guerrillamail.biz', 'guerrillamail.de',
+    'guerrillamail.net', 'guerrillamail.org', 'yopmail.com', 'yopmail.fr', 'yopmail.net',
+    'cool.fr.nf', 'jetable.fr.nf', 'nospam.ze.tc', 'nomail.xl.cx', 'mega.zik.dj', 'speed.1s.fr',
+    'courriel.fr.nf', 'moncourrier.fr.nf', 'monemail.fr.nf', 'monmail.fr.nf', 'trashmail.com',
+    'trashmail.at', 'trashmail.io', 'trashmail.me', 'trashmail.net', 'fakemailgenerator.com',
+    'fakeinbox.com', 'dispostable.com', 'throwawaymail.com', 'getairmail.com', 'mohmal.com',
+    'burnermail.io', 'inboxkitten.com', 'maildrop.cc', 'getnada.com', 'abcvg.com',
+    'crazymailing.com', 'emailondeck.com', 'temp-mail.org', 'mytemp.email', 'dropmail.me',
+    'nada.ltd', 'incognitomail.com', 'disposablemail.com', 'generator.email', 'tempail.com',
+    'tempm.com', 'discard.email', 'spambog.com', 'trash-mail.com', 'crazymail.com',
+    'emailfake.com', 'minuteinbox.com', 'harakirimail.com', 'tmail.com', 'fakemail.net',
+    'internxt.com', 'mailpoof.com', 'tempinbox.com', 'byom.de'
+])
+
+const COMMON_DOMAIN_TYPOS = {
+    'gmai.com': 'gmail.com',
+    'gmial.com': 'gmail.com',
+    'gamil.com': 'gmail.com',
+    'gmaill.com': 'gmail.com',
+    'gmal.com': 'gmail.com',
+    'gmaild.com': 'gmail.com',
+    'gmaio.com': 'gmail.com',
+    'yaho.com': 'yahoo.com',
+    'yahooo.com': 'yahoo.com',
+    'yahu.com': 'yahoo.com',
+    'hotmial.com': 'hotmail.com',
+    'hotmaill.com': 'hotmail.com',
+    'hotmal.com': 'hotmail.com',
+    'outlok.com': 'outlook.com',
+    'outloo.com': 'outlook.com',
+    'outllok.com': 'outlook.com',
+    'icld.com': 'icloud.com',
+    'iclou.com': 'icloud.com'
+}
+
+const FAKE_USERNAMES = new Set([
+    'test', 'testing', 'tester', 'fake', 'fakeemail', 'asdf', 'asdfgh', 'asdfghjk',
+    'dummy', 'temp', 'temporary', 'sample', 'example', 'nobody', 'noone', 'null',
+    'undefined', 'none', 'noemail', 'spam', 'random', 'qwerty', '12345', '123456',
+    'user', 'student', 'admin', 'administrator', 'root'
+])
+
+const FAKE_DOMAINS = new Set([
+    'fake.com', 'example.com', 'test.com', 'asdf.com', 'invalid.com', 'none.com',
+    'sample.com', 'domain.com', 'email.com', 'xyz.com'
+])
+
+async function validateRealEmail(email, serverApiUrl) {
+    if (!email || typeof email !== 'string') {
+        return { valid: false, message: 'Campus email is required.' }
+    }
+    const trimmed = email.trim().toLowerCase()
+    const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/
+    if (!emailRegex.test(trimmed)) {
+        return { valid: false, message: 'Invalid email format. Please enter a valid address like yourname@gmail.com' }
+    }
+
+    const parts = trimmed.split('@')
+    if (parts.length !== 2) {
+        return { valid: false, message: 'Please enter a valid email address with @.' }
+    }
+    const [userPart, domain] = parts
+
+    if (userPart.length < 2) {
+        return { valid: false, message: 'Email username is too short. Please enter your real email address.' }
+    }
+
+    // Check repetitive / fake username
+    const isRepeated = /^([a-zA-Z0-9])\1{3,}$/.test(userPart)
+    if (isRepeated || FAKE_USERNAMES.has(userPart) || /^(test|fake|asdf|dummy|qwerty|none|noemail|temp\d*)[0-9_.-]*$/.test(userPart)) {
+        return { valid: false, message: 'Fake or placeholder email usernames are not permitted. Please use your real email account.' }
+    }
+
+    // Check domain typo
+    if (COMMON_DOMAIN_TYPOS[domain]) {
+        return { valid: false, message: `Domain typo detected. Did you mean @${COMMON_DOMAIN_TYPOS[domain]}?` }
+    }
+
+    // Check disposable / temp email
+    if (DISPOSABLE_EMAIL_DOMAINS.has(domain) || domain.includes('tempmail') || domain.includes('disposable') || domain.includes('10minute') || domain.includes('mailinator')) {
+        return { valid: false, message: 'Temporary or disposable email services are blocked. Please use your real personal or college email.' }
+    }
+
+    // Check fake domains
+    if (FAKE_DOMAINS.has(domain)) {
+        return { valid: false, message: 'This email domain is not an active email service. Please enter your real email address.' }
+    }
+
+    // 1. Try backend verification API
+    if (serverApiUrl) {
+        try {
+            const controller = new AbortController()
+            const timeout = setTimeout(() => controller.abort(), 3500)
+            const res = await fetch(`${serverApiUrl}/validate-email`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: trimmed }),
+                signal: controller.signal,
+            })
+            clearTimeout(timeout)
+            if (res.ok) {
+                const data = await res.json()
+                if (data.valid) return { valid: true }
+                return { valid: false, message: data.message || 'Invalid email address.' }
+            } else {
+                const data = await res.json().catch(() => ({}))
+                if (data.message) {
+                    return { valid: false, message: data.message }
+                }
+            }
+        } catch {
+            // Server offline or timed out, fall through to live DNS DoH
+        }
+    }
+
+    // 2. Client-side Live DNS MX verification via Google DNS-over-HTTPS
+    try {
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 4000)
+        const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=MX`, {
+            signal: controller.signal,
+        })
+        clearTimeout(timeout)
+        if (res.ok) {
+            const data = await res.json()
+            if (data.Status === 3) {
+                return { valid: false, message: `The email domain "@${domain}" does not exist on the internet.` }
+            }
+            if (data.Status === 0 && Array.isArray(data.Answer) && data.Answer.length > 0) {
+                const hasValid = data.Answer.some((a) => {
+                    const target = String(a.data || '').trim()
+                    return target && target !== '0 .' && target !== '.'
+                })
+                if (!hasValid) {
+                    return { valid: false, message: `The domain "@${domain}" does not accept incoming emails.` }
+                }
+                return { valid: true }
+            }
+            if (data.Status === 0 && (!data.Answer || data.Answer.length === 0)) {
+                return { valid: false, message: `The domain "@${domain}" has no registered mail exchange servers.` }
+            }
+        }
+    } catch {
+        // Fallback to Cloudflare DNS DoH
+        try {
+            const controller = new AbortController()
+            const timeout = setTimeout(() => controller.abort(), 4000)
+            const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=MX`, {
+                headers: { Accept: 'application/dns-json' },
+                signal: controller.signal,
+            })
+            clearTimeout(timeout)
+            if (res.ok) {
+                const data = await res.json()
+                if (data.Status === 3) {
+                    return { valid: false, message: `The email domain "@${domain}" does not exist on the internet.` }
+                }
+                if (data.Status === 0 && Array.isArray(data.Answer) && data.Answer.length > 0) {
+                    const hasValid = data.Answer.some((a) => {
+                        const target = String(a.data || '').trim()
+                        return target && target !== '0 .' && target !== '.'
+                    })
+                    if (!hasValid) {
+                        return { valid: false, message: `The domain "@${domain}" does not accept incoming emails.` }
+                    }
+                    return { valid: true }
+                }
+            }
+        } catch {
+            const knownValidRoots = ['gmail.com', 'outlook.com', 'yahoo.com', 'hotmail.com', 'icloud.com', 'sdmcet.ac.in']
+            if (knownValidRoots.includes(domain) || domain.endsWith('.edu') || domain.endsWith('.ac.in')) {
+                return { valid: true }
+            }
+        }
+    }
+
+    return { valid: true }
+}
+
+/* =========================================================================
    PUBLIC STUDENT LOGIN SCREEN (STRICTLY FOR PUBLIC & STUDENTS)
    ========================================================================= */
 function LoginScreen({ onSignIn, onOpenAdminModal }) {
@@ -3182,10 +3366,36 @@ function LoginScreen({ onSignIn, onOpenAdminModal }) {
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
     const [showPassword, setShowPassword] = useState(false)
+    const [verifying, setVerifying] = useState(false)
+    const [emailError, setEmailError] = useState('')
 
-    const submit = (e) => {
+    const submit = async (e) => {
         e.preventDefault()
-        onSignIn({ name, email })
+        setEmailError('')
+
+        const trimmedEmail = email.trim().toLowerCase()
+        const trimmedName = name.trim()
+
+        if (!trimmedName || trimmedName.length < 2) {
+            setEmailError('Please enter your full name (at least 2 characters).')
+            return
+        }
+
+        if (!password || password.length < 3) {
+            setEmailError('Please enter your password.')
+            return
+        }
+
+        setVerifying(true)
+        const check = await validateRealEmail(trimmedEmail, apiUrl)
+        setVerifying(false)
+
+        if (!check.valid) {
+            setEmailError(check.message || 'This email address does not appear to exist. Please use a real active email.')
+            return
+        }
+
+        onSignIn({ name: trimmedName, email: trimmedEmail })
     }
 
     return (
@@ -3299,8 +3509,30 @@ function LoginScreen({ onSignIn, onOpenAdminModal }) {
                             </span>
                         </label>
 
-                        <button className="login-submit" type="submit">
-                            Continue to Student Dashboard <ArrowRight size={17} />
+                        {emailError && (
+                            <div className="login-email-status error" role="alert">
+                                <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                                <span>{emailError}</span>
+                            </div>
+                        )}
+
+                        {verifying && (
+                            <div className="login-email-status verifying">
+                                <RefreshCw size={14} className="spin-icon" style={{ flexShrink: 0 }} />
+                                <span>Verifying email existence on mail servers...</span>
+                            </div>
+                        )}
+
+                        <button className="login-submit" type="submit" disabled={verifying}>
+                            {verifying ? (
+                                <>
+                                    <RefreshCw size={16} className="spin-icon" /> Verifying Email Account...
+                                </>
+                            ) : (
+                                <>
+                                    Continue to Student Dashboard <ArrowRight size={17} />
+                                </>
+                            )}
                         </button>
                     </form>
 

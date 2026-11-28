@@ -62,6 +62,84 @@ app.use('/api/issues', (req, res, next) => {
 app.use('/api/issues', issueRoutes);
 app.use('/api/workers', workerRoutes);
 
+const dns = require('dns').promises;
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+    'mailinator.com', 'tempmail.com', '10minutemail.com', 'guerrillamail.com', 'guerrillamailblock.com',
+    'sharklasers.com', 'grr.la', 'yopmail.com', 'trashmail.com', 'trashmail.at', 'trashmail.net',
+    'fakemailgenerator.com', 'fakeinbox.com', 'dispostable.com', 'throwawaymail.com', 'getairmail.com',
+    'mohmal.com', 'burnermail.io', 'inboxkitten.com', 'maildrop.cc', 'getnada.com', 'temp-mail.org',
+    'mytemp.email', 'dropmail.me', 'disposablemail.com', 'discard.email', 'crazymail.com', 'minuteinbox.com'
+]);
+
+const COMMON_DOMAIN_TYPOS = {
+    'gmai.com': 'gmail.com', 'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com',
+    'gmaill.com': 'gmail.com', 'gmal.com': 'gmail.com', 'yaho.com': 'yahoo.com',
+    'hotmial.com': 'hotmail.com', 'outlok.com': 'outlook.com', 'icld.com': 'icloud.com'
+};
+
+const FAKE_USERNAMES = new Set([
+    'test', 'testing', 'tester', 'fake', 'fakeemail', 'asdf', 'asdfgh', 'asdfghjk',
+    'dummy', 'temp', 'temporary', 'sample', 'example', 'nobody', 'noone', 'null',
+    'undefined', 'none', 'noemail', 'spam', 'random', 'qwerty', '12345', '123456',
+    'user', 'student', 'admin', 'administrator', 'root'
+]);
+
+const FAKE_DOMAINS = new Set([
+    'fake.com', 'example.com', 'test.com', 'asdf.com', 'invalid.com', 'none.com',
+    'sample.com', 'domain.com', 'xyz.com'
+]);
+
+app.post('/api/validate-email', async (req, res) => {
+    try {
+        const { email } = req.body;
+        if (!email || typeof email !== 'string') {
+            return res.status(400).json({ valid: false, message: 'Campus email address is required.' });
+        }
+        const trimmed = email.trim().toLowerCase();
+        const parts = trimmed.split('@');
+        if (parts.length !== 2 || !parts[0] || !parts[1]) {
+            return res.status(400).json({ valid: false, message: 'Invalid email format. Please enter an address like yourname@gmail.com' });
+        }
+        const [userPart, domain] = parts;
+        if (userPart.length < 2) {
+            return res.status(400).json({ valid: false, message: 'Email username is too short.' });
+        }
+        if (FAKE_USERNAMES.has(userPart) || /^(test|fake|asdf|dummy|qwerty|none|noemail|temp\d*)[0-9_.-]*$/.test(userPart)) {
+            return res.status(400).json({ valid: false, message: 'Placeholder or fake email username detected. Please enter your real email address.' });
+        }
+        if (COMMON_DOMAIN_TYPOS[domain]) {
+            return res.status(400).json({ valid: false, message: `Domain typo detected. Did you mean @${COMMON_DOMAIN_TYPOS[domain]}?` });
+        }
+        if (DISPOSABLE_EMAIL_DOMAINS.has(domain) || domain.includes('tempmail') || domain.includes('disposable') || domain.includes('10minute') || domain.includes('mailinator')) {
+            return res.status(400).json({ valid: false, message: 'Temporary or disposable email services are blocked. Please use your real email.' });
+        }
+        if (FAKE_DOMAINS.has(domain)) {
+            return res.status(400).json({ valid: false, message: 'This is not an active email domain. Please enter your real email address.' });
+        }
+
+        // Live DNS MX check
+        try {
+            const mxRecords = await dns.resolveMx(domain);
+            if (!mxRecords || mxRecords.length === 0) {
+                return res.status(400).json({ valid: false, message: `The domain @${domain} does not have active mail servers.` });
+            }
+            const hasValidMx = mxRecords.some(r => r.exchange && r.exchange !== '.' && r.exchange !== '0 .');
+            if (!hasValidMx) {
+                return res.status(400).json({ valid: false, message: `The domain @${domain} does not accept emails.` });
+            }
+            return res.json({ valid: true, domain, verified: true });
+        } catch (dnsErr) {
+            if (dnsErr.code === 'ENOTFOUND' || dnsErr.code === 'NODATA') {
+                return res.status(400).json({ valid: false, message: `The email domain "@${domain}" does not exist on the internet.` });
+            }
+            return res.json({ valid: true, warning: 'DNS check skipped' });
+        }
+    } catch (err) {
+        return res.status(500).json({ valid: false, message: 'Email validation error. Please try again.' });
+    }
+});
+
 // Fallback all non-API GET requests to index.html for SPA (Express 5 safe)
 if (fs.existsSync(clientDistPath)) {
     app.use((req, res, next) => {

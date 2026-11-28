@@ -5760,3 +5760,42 @@ select:focus-visible {
     box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
     transform: translateY(-1px);
 }
+
+
+/* Login Email Real Existence Verification Feedback */
+.login-email-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    margin-top: 4px;
+    line-height: 1.4;
+    animation: fadeIn 0.2s ease-in-out;
+}
+
+.login-email-status.error {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+
+.login-email-status.verifying {
+    background: rgba(234, 179, 8, 0.1);
+    border: 1px solid rgba(234, 179, 8, 0.3);
+    color: #fef08a;
+}
+
+.spin-icon {
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
